@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nhận diện cảm xúc</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#121621;color:#f0f3fa;font-family:"Segoe UI",system-ui,sans-serif}
+main{display:flex;flex-wrap:wrap;gap:24px;max-width:1200px;margin:auto;padding:20px}
+.stage{flex:3 1 480px;align-self:flex-start;position:relative;background:#000;border-radius:12px;overflow:hidden;min-height:240px}
+video{display:block;width:100%;transform:scaleX(-1)}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+aside{flex:1 1 300px}
+h1{font-size:26px;margin:0 0 8px}
+#big{font-size:72px;font-weight:700;line-height:1.1}
+#status{color:#8791a8;min-height:3em}
+.row{margin:14px 0;color:#8791a8}
+.row div:first-child{display:flex;justify-content:space-between;margin-bottom:6px}
+.track{height:10px;border-radius:5px;background:#262c3c}
+.fill{height:100%;width:0;border-radius:5px}
+.row.on{color:#f0f3fa;font-weight:700}
+button{font:700 16px inherit;padding:12px 24px;border:0;border-radius:24px;background:#ffca3a;color:#121621;cursor:pointer}
+small{color:#8791a8;display:block;margin-top:16px}
+</style>
+</head>
+<body>
+<main>
+  <div class="stage"><video id="video" autoplay muted playsinline></video><canvas id="canvas"></canvas></div>
+  <aside>
+    <h1>Phân tích cảm xúc</h1>
+    <div id="big"></div>
+    <p id="status">Bấm nút bên dưới và cho phép dùng camera.</p>
+    <div id="bars"></div>
+    <button id="start">Bật camera</button>
+    <small>Hình ảnh được xử lý trên máy của bạn, không gửi đi đâu.</small>
+  </aside>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/dist/face-api.js"></script>
+<script>
+const MODELS = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model/";
+const EMOTIONS = {
+  happy:["Vui vẻ","#ffca3a"], neutral:["Bình thường","#a0aec0"], surprised:["Ngạc nhiên","#ff924c"],
+  sad:["Buồn","#4c9aff"], angry:["Tức giận","#ff595e"], fearful:["Sợ hãi","#a77cff"], disgusted:["Ghê tởm","#6ec970"]
+};
+const $ = id => document.getElementById(id);
+const video = $("video"), canvas = $("canvas"), ctx = canvas.getContext("2d");
+const values = {}, rows = {};
+for (const [k,[name,color]] of Object.entries(EMOTIONS)) {
+  const row = document.createElement("div");
+  row.className = "row";
+  row.innerHTML = `<div><span>${name}</span><span>0.0%</span></div><div class="track"><div class="fill" style="background:${color}"></div></div>`;
+  $("bars").append(row);
+  rows[k] = row; values[k] = 0;
+}
+
+function show(face) {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  for (const k in values) values[k] += ((face ? face.expressions[k] * 100 : 0) - values[k]) * 0.5;
+  const best = Object.keys(values).reduce((a,b) => values[b] > values[a] ? b : a);
+  for (const k in rows) {
+    rows[k].classList.toggle("on", !!face && k === best);
+    rows[k].querySelector("span:last-child").textContent = values[k].toFixed(1) + "%";
+    rows[k].querySelector(".fill").style.width = values[k] + "%";
+  }
+  if (!face) { $("big").textContent = ""; $("status").textContent = "Đang tìm khuôn mặt..."; return; }
+  const [name,color] = EMOTIONS[best];
+  $("big").textContent = Math.round(values[best]) + "%";
+  $("big").style.color = color;
+  $("status").textContent = name;
+  const {x, y, width, height} = face.detection.box;
+  ctx.strokeStyle = color; ctx.lineWidth = 4;
+  ctx.strokeRect(canvas.width - x - width, y, width, height); // lật theo video
+}
+
+async function loop() {
+  try {
+    const face = await faceapi
+      .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({inputSize:320}))
+      .withFaceExpressions();
+    show(face);
+  } catch (e) { console.error(e); }
+  setTimeout(loop, 60);
+}
+
+$("start").onclick = async () => {
+  $("start").hidden = true;
+  try {
+    $("status").textContent = "Đang mở camera...";
+    video.srcObject = await navigator.mediaDevices.getUserMedia({video:{facingMode:"user", width:{ideal:1280}}});
+    await video.play();
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    $("status").textContent = "Đang tải mô hình...";
+    await faceapi.nets.tinyFaceDetector.loadFromUri(MODELS);
+    await faceapi.nets.faceExpressionNet.loadFromUri(MODELS);
+    loop();
+  } catch (e) {
+    console.error(e);
+    video.srcObject?.getTracks().forEach(t => t.stop());
+    $("status").textContent = "Không khởi động được. Hãy cho phép camera, kiểm tra mạng rồi thử lại.";
+    $("start").hidden = false;
+  }
+};
+</script>
+</body>
+</html>
